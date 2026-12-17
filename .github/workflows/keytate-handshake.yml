@@ -1,0 +1,51 @@
+# Keytate measurement in a fork only: proves the patched bridge's TLS handshake.
+# Not a proposal to upstream.
+name: keytate-handshake
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  handshake:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the patched image (same run flags as PR Build Test)
+        run: |
+          docker build -t diyhue/core:hs -f ./.build/Dockerfile --platform=linux/amd64 --build-arg TARGETPLATFORM=linux/amd64 .
+          docker run -d --name diyHue --network=host -v /mnt/hue-emulator/export:/opt/hue-emulator/export \
+            -e MAC=b8:27:eb:d4:dc:11 -e IP=192.168.1.123 -e DECONZ=192.168.1.111 -e IP_RANGE=5,6 -e DEBUG=true diyhue/core:hs
+          for i in $(seq 1 90); do (echo > /dev/tcp/127.0.0.1/443) 2>/dev/null && break; sleep 1; done
+          docker exec diyHue python3 -c 'import ssl, sys; print(sys.version); print(ssl.OPENSSL_VERSION); print("set_groups", hasattr(ssl.SSLContext, "set_groups"))'
+          docker logs diyHue 2>&1 | tail -40
+      - name: Handshake from a Debian trixie (OpenSSL 3.5) client
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          docker run --rm --network host -v "$RUNNER_TEMP/out:/out" debian:trixie bash -c '
+            apt-get update -qq >/dev/null && apt-get install -y -qq openssl >/dev/null 2>&1
+            openssl version | tee /out/client-version.txt
+            echo "=== PQ-capable client: -groups SecP256r1MLKEM768 (the group the fix adds)"
+            openssl s_client -connect 127.0.0.1:443 -groups SecP256r1MLKEM768 -brief </dev/null 2>&1 | tee /out/pq.txt
+            echo "=== PQ-capable client offering X25519MLKEM768 then SecP256r1MLKEM768 (browser-like order)"
+            openssl s_client -connect 127.0.0.1:443 -groups X25519MLKEM768:SecP256r1MLKEM768:X25519:P-256 -brief </dev/null 2>&1 | tee /out/pq-mixed.txt
+            echo "=== classic-only client: -groups P-256 (the original prime256v1 pin)"
+            openssl s_client -connect 127.0.0.1:443 -groups P-256 -brief </dev/null 2>&1 | tee /out/classic-p256.txt
+          '
+      - name: Verdict
+        run: |
+          cd "$RUNNER_TEMP/out"
+          grep -E "(group|Temp Key): SecP256r1MLKEM768" pq.txt && echo "PQ: SecP256r1MLKEM768 negotiated"
+          grep -E "(group|Temp Key):" pq-mixed.txt || true
+          grep -q "CONNECTION ESTABLISHED" classic-p256.txt && echo "classic P-256: connected"
+      - name: Stop
+        if: always()
+        run: docker rm -f diyHue || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: keytate-handshake
+          path: ${{ runner.temp }}/out
