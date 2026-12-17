@@ -121,7 +121,7 @@ def runHttps(BIND_IP, HOST_HTTPS_PORT, CONFIG_PATH):
     ctx.load_cert_chain(certfile=CONFIG_PATH + "/cert.pem")
     ctx.options |= ssl.OP_CIPHER_SERVER_PREFERENCE
     ctx.set_ciphers('ECDHE-ECDSA-AES128-GCM-SHA256')
-    ctx.set_ecdh_curve('prime256v1')
+    ctx.set_groups("SecP256r1MLKEM768:prime256v1")
     app.run(host=BIND_IP, port=HOST_HTTPS_PORT, ssl_context=ctx)
 
 def runHttp(BIND_IP, HOST_HTTP_PORT):
