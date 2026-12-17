@@ -7,24 +7,22 @@ WORKDIR /opt/hue-emulator
 ARG TARGETPLATFORM
 
 # ============================ Actual image from here ====================
-FROM debian:stable-slim AS prod
+FROM python:3.15-slim AS prod
 WORKDIR /opt/hue-emulator
 ARG TARGETPLATFORM
 
 COPY requirements.txt ./
 
 ## Install requirements
-# Use get-pip.py instead of apt's python3-pip/setuptools: Debian's setuptools
-# pulls python3-typeguard, whose postinst segfaults under QEMU (linux/arm64 CI).
-# --ignore-installed: pip cannot uninstall Debian's typing_extensions (no RECORD).
+# Python 3.15 comes from the python:3.15-slim base (Debian trixie, OpenSSL 3.5);
+# gcc and libc6-dev are only there to build any wheel without a cp315 build.
 RUN apt update \
     && apt install --no-install-recommends -y \
-        ca-certificates curl unzip python3-minimal python3-dev gcc \
+        ca-certificates curl unzip gcc libc6-dev \
         openssl nmap psmisc iproute2 bluez bluetooth libcoap3-bin faketime \
-    && curl -fsSL https://bootstrap.pypa.io/get-pip.py | python3 - --break-system-packages \
-    && python3 -m pip install -r requirements.txt --no-cache-dir --break-system-packages --ignore-installed \
-    && python3 -m pip uninstall -y pip setuptools wheel --break-system-packages \
-    && apt purge -y python3-dev gcc \
+    && python3 -m pip install -r requirements.txt --no-cache-dir \
+    && python3 -m pip uninstall -y pip setuptools wheel \
+    && apt purge -y gcc libc6-dev \
     && apt autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
